@@ -6,7 +6,8 @@ workflow.
 
 ## Status
 
-Usable, and as young as the CLI it runs. This action pins `@stackmade/gtm-as-code` at `0.9.0`. The
+Usable, and as young as the CLI it runs. Each release of this action pins one version of
+`@stackmade/gtm-as-code`; see [Versions](#versions) for how to find it. The
 major tag is `v0` on purpose: the CLI is pre-1.0, so its output and flags may still change, and the
 action's version line should say so rather than imply a stability the tool underneath has not
 earned.
@@ -63,7 +64,7 @@ Identity Federation, or a secret consumed by an auth action that knows how to ma
 | Input | Default | Description |
 |---|---|---|
 | `command` | `plan` | `validate`, `plan`, or `apply`. Anything else fails the step. |
-| `version` | `0.9.0` | Exact version of the `@stackmade/gtm-as-code` npm package to run. A range or a dist-tag such as `latest` is rejected. See below. |
+| `version` | the pinned CLI | Exact version of the `@stackmade/gtm-as-code` npm package to run. A range or a dist-tag such as `latest` is rejected. See below. |
 | `config` | *(empty)* | Path to the config file, relative to `working-directory`. Empty lets the CLI discover `analytics.yaml` or `analytics/analytics.yaml`. |
 | `environment` | *(empty)* | Passed as `--env`. Required by the CLI from 0.9.0 whenever the config declares an `environments:` block, and rejected when it does not. |
 | `working-directory` | `.` | Directory to run in. For monorepos. |
@@ -138,6 +139,26 @@ a different exact version is supported and occasionally useful.
 This is also why the action lives in its own repository instead of alongside the CLI. One git
 repository has one tag namespace, and `npm version` in the CLI repo would write into it.
 
+## Versions
+
+The action's tags are the action's own versions. They are not the CLI's version.
+
+Up to `v0.11.5` the two matched: each tag was named after the CLI it pinned. From `v0.12.0` on, the
+action has its own semver line. A new CLI pin is a minor release of the action if the CLI's major
+or minor changed, and a patch release if only the CLI's patch did. A change to the action alone,
+such as a new input or output, is released the same way, with no change to the CLI.
+
+`v0` always points at the latest release. Pin a full tag such as `v0.12.0` if you want nothing to
+change under you.
+
+To find the CLI a release runs, read the `version` input's default in `action.yml` at that tag, or
+the tag's message, which names it. In a clone of this repository:
+
+```sh
+git fetch --tags
+git tag -n3 v0.12.0
+```
+
 ## Development
 
 The argument building lives in `run.sh` rather than inline in `action.yml` so it can be exercised
@@ -151,18 +172,25 @@ action against a fixture config and asserts on `validate`. That is the obvious n
 
 ## Releasing
 
-Releases happen on their own. Publishing the CLI to npm fires a `repository_dispatch` at this
-repository, and `.github/workflows/bump-cli.yml` rewrites the pinned `version` default in
-`action.yml`, commits it, tags `vX.Y.Z`, and force-moves the `vX` tag onto that tag.
+Releases happen in two ways, and both end in `.github/release.sh`. It picks the next version,
+tags it with a message that names the pinned CLI, and moves `v0` onto it.
 
-The major tag is moved by that same workflow rather than by `.github/workflows/release.yml`, which
-also knows how, because GitHub does not run workflows for events created with the default
-`GITHUB_TOKEN`. A tag pushed by the bump workflow therefore never triggered `release.yml`, and `v0`
-stayed on `v0.1.1` through eight releases before anyone checked. `release.yml` is kept for a tag
-pushed by a human, which does trigger it.
+- **A new CLI.** Publishing the CLI to npm fires a `repository_dispatch` at this repository.
+  `.github/workflows/bump-cli.yml` rewrites the pinned `version` default in `action.yml`, commits
+  it, and releases it as a minor or patch release, as described under [Versions](#versions).
+- **A change to the action only.** Run `.github/workflows/release-action.yml` by hand from the
+  Actions tab, on `main`, with `bump` set to `patch` or `minor`.
 
-Re-dispatching a version that is already pinned commits nothing but still re-checks the major tag,
-so that is how a `vX` tag that has drifted gets repaired.
+Both workflows move `v0` themselves rather than leaving it to `.github/workflows/release.yml`, which
+also knows how. GitHub does not run workflows for events created with the default `GITHUB_TOKEN`,
+so a tag pushed by a workflow never triggered `release.yml`, and `v0` stayed on `v0.1.1` through
+eight releases before anyone checked. `release.yml` is kept for a tag pushed by a human, which does
+trigger it.
+
+Running either workflow again is safe. If the commit already carries a release tag, `release.sh`
+reuses it instead of tagging again. If the last release already pins the dispatched CLI version,
+nothing new is tagged. Either way `v0` is moved, so a re-run is how a `v0` that has drifted gets
+repaired. `./test.sh` checks this against a throwaway repository.
 
 ## About
 

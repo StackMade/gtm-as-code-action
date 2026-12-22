@@ -209,6 +209,88 @@ plan_outputs 'CLI error: exit 1 fails the step and sets no outputs' 1 '' 1 '(no 
 
 plan_outputs 'output that is not JSON fails the step' 0 'npm warn something' 1 '(no outputs)'
 
+# --- release.sh -------------------------------------------------------------------------------
+#
+# Runs against a throwaway repository, because bump-cli.yml and release-action.yml cannot be tried
+# before they are pushed.
+
+repo="${stub_dir}/repo"
+git init --quiet "${repo}"
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+
+# commit_pin <cli version>: an action.yml pinning that CLI, committed.
+commit_pin() {
+  printf "inputs:\n  version:\n    default: '%s'\n  node-version:\n    default: '22'\n" "$1" > "${repo}/action.yml"
+  git -C "${repo}" add action.yml
+  git -C "${repo}" commit --quiet --allow-empty -m "pin $1"
+}
+
+# release <expected tag> <name> <mode>: release.sh prints the tag, and v0 ends up on HEAD's commit.
+release() {
+  local expected="$1" name="$2" mode="$3" actual v0 head
+  actual="$(cd "${repo}" && bash "${here}/.github/release.sh" "${mode}" 2>&1)" || actual="exit $?: ${actual}"
+  v0="$(git -C "${repo}" rev-parse --verify --quiet 'v0^{commit}' || true)"
+  head="$(git -C "${repo}" rev-parse "${expected}^{commit}" 2>/dev/null || true)"
+  if [ "${actual}" = "${expected}" ] && [ -n "${head}" ] && [ "${v0}" = "${head}" ]; then
+    echo "ok   ${name}"
+  else
+    echo "FAIL ${name}"
+    echo "       expected: ${expected}, with v0 on it"
+    echo "       actual:   ${actual}, v0 on ${v0:-nothing}"
+    failures=$((failures + 1))
+  fi
+}
+
+tags() { git -C "${repo}" tag --list 'v*.*.*' --sort=v:refname | tr '\n' ' '; }
+
+commit_pin 0.11.5
+git -C "${repo}" tag --annotate v0.11.5 --message 'Release v0.11.5'
+
+release v0.11.5 're-dispatch of the CLI the last release pins creates nothing, moves v0' cli
+
+commit_pin 0.11.6
+release v0.12.0 'first own release starts at v0.12.0, even for a CLI patch' cli
+
+release v0.12.0 're-dispatch reuses the tag on HEAD' cli
+
+commit_pin 0.12.0
+release v0.13.0 'a CLI minor bump is an action minor release' cli
+
+commit_pin 0.12.1
+release v0.13.1 'a CLI patch bump is an action patch release' cli
+
+git -C "${repo}" commit --quiet --allow-empty -m 'action-only change'
+release v0.13.2 'an action-only patch release' patch
+release v0.13.2 'running it again tags nothing new' patch
+
+# An action-only commit after the last release does not make a re-dispatch tag it as a CLI release.
+git -C "${repo}" commit --quiet --allow-empty -m 'another action-only change'
+release v0.13.2 'a CLI re-dispatch does not release action-only commits' cli
+
+release v0.14.0 'an action-only minor release' minor
+
+if [ "$(tags)" = 'v0.11.5 v0.12.0 v0.13.0 v0.13.1 v0.13.2 v0.14.0 ' ]; then
+  echo 'ok   no tag was created twice or skipped'
+else
+  echo "FAIL tags: $(tags)"
+  failures=$((failures + 1))
+fi
+
+if git -C "${repo}" tag --list v0.13.1 --format='%(contents)' | grep -q 'gtm-as-code 0.12.1'; then
+  echo 'ok   the release tag names the pinned CLI'
+else
+  echo 'FAIL the release tag does not name the pinned CLI'
+  failures=$((failures + 1))
+fi
+
+if (cd "${repo}" && bash "${here}/.github/release.sh" major > /dev/null 2>&1); then
+  echo 'FAIL an unknown bump was accepted'
+  failures=$((failures + 1))
+else
+  echo 'ok   an unknown bump is rejected'
+fi
+
 if [ "${failures}" -ne 0 ]; then
   echo "${failures} failing"
   exit 1

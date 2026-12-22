@@ -1,0 +1,49 @@
+name: Release the action
+
+# For a change to the action itself (run.sh, action.yml, outputs), with no new CLI behind it. A new
+# CLI pin is released by bump-cli.yml instead. The tag is the action's own next version; the CLI it
+# runs is named in the tag message.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'patch for a fix, minor for a change callers should notice.'
+        required: true
+        default: patch
+        type: choice
+        options:
+          - patch
+          - minor
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    # Releases are cut from main only, so a tag never points at an unmerged branch.
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Tag a release and move the major tag
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          set -euo pipefail
+
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+
+          tag="$(.github/release.sh "${BUMP}")"
+          major="${tag%%.*}"
+
+          # Moved here for the same reason as in bump-cli.yml: a tag pushed with GITHUB_TOKEN does
+          # not trigger release.yml.
+          git push origin "refs/tags/${tag}"
+          git push --force origin "refs/tags/${major}"
+
+          echo "Released ${tag} and moved ${major} to it. $(git tag --list "${tag}" --format='%(contents:body)')" >> "$GITHUB_STEP_SUMMARY"
