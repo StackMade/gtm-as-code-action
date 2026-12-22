@@ -48,6 +48,48 @@ Applying on merge is the same step with `command: apply` and `auto-approve: true
 `allow-destroy: true` if the plan may contain deletions, and `environment: production` if the config
 declares an `environments:` block.
 
+## Reusable workflow
+
+For a whole job instead of a step, call `.github/workflows/gtm-code.yml`. It checks out the
+repository, authenticates to Google through Workload Identity Federation, runs the action, and
+exposes the same outputs.
+
+```yaml
+jobs:
+  plan:
+    permissions:
+      contents: read
+      id-token: write
+    uses: StackMade/gtm-as-code-action/.github/workflows/gtm-code.yml@v0
+    with:
+      command: plan
+      workload-identity-provider: ${{ vars.WIF_PROVIDER }}
+      service-account: ${{ vars.WIF_SERVICE_ACCOUNT }}
+    secrets:
+      GTM_ACCOUNT_ID: ${{ secrets.GTM_ACCOUNT_ID }}
+      GTM_CONTAINER_ID: ${{ secrets.GTM_CONTAINER_ID }}
+      GA4_PROPERTY_ID: ${{ secrets.GA4_PROPERTY_ID }}
+```
+
+The calling job must grant `id-token: write` and `contents: read`. A reusable workflow cannot get
+more permissions than its caller gives it, and without `id-token: write` the Google auth step
+fails.
+
+It takes the action's inputs (`command`, `version`, `config`, `environment`, `working-directory`,
+`node-version`, `auto-approve`, `allow-destroy`) plus `workload-identity-provider` and
+`service-account`. Pass those two as repository variables or literal values: the `secrets`
+context is not available in a caller's `with:`. There is no input for a service-account key. Read
+the outputs as
+`needs.<job>.outputs.has-changes` and so on.
+
+A reusable workflow does not see the caller's environment. Only `GTM_ACCOUNT_ID`,
+`GTM_CONTAINER_ID` and `GA4_PROPERTY_ID` are passed through, as secrets. If your config reads other
+variables, use the action in your own job instead.
+
+The workflow runs the action at `v0` whatever ref you call it at, because `uses:` cannot take the
+workflow's own ref. With `version` left empty it runs the CLI that `v0` pins. Pass `version` to fix
+the CLI, or use the action directly at a full tag to freeze everything.
+
 ## Authentication is the caller's job
 
 This action does not authenticate. It reads Google credentials from the environment, exactly as the

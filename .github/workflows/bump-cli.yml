@@ -25,6 +25,8 @@ jobs:
             echo "::error::client_payload.version must be an exact version, not '${NEW_VERSION}'."
             exit 1
           fi
+          # action.yml only. A workflow file must not be touched here: GITHUB_TOKEN cannot push
+          # changes to .github/workflows/, so the push below would be refused.
           sed -i "s/default: '[0-9]*\.[0-9]*\.[0-9]*'/default: '${NEW_VERSION}'/" action.yml
 
       - name: Commit, tag a release, and move the major tag

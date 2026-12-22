@@ -16,6 +16,12 @@ case "${INPUT_COMMAND}" in
     ;;
 esac
 
+# Empty means the version action.yml pins. Only the reusable workflow passes it empty: it cannot
+# reach the action's default otherwise, and it must not carry a copy of the pin (see gtm-code.yml).
+if [ -z "${INPUT_VERSION}" ]; then
+  INPUT_VERSION="$(sed -nE "s/^ *default: '([0-9]+\.[0-9]+\.[0-9]+[^']*)'$/\1/p" "$(dirname "${BASH_SOURCE[0]}")/action.yml")"
+fi
+
 # An exact version is the whole point of the pin: a range or a dist-tag would make this action's
 # own tag guarantee nothing about which CLI actually runs.
 if ! [[ "${INPUT_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then

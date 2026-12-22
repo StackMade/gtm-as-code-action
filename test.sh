@@ -291,6 +291,12 @@ else
   echo 'ok   an unknown bump is rejected'
 fi
 
+# The reusable workflow passes an empty version and relies on run.sh reading action.yml's pin.
+pin="$(grep -oE "default: '[0-9]+\.[0-9]+\.[0-9]+'" "${here}/action.yml" | cut -d"'" -f2)"
+run "--yes @stackmade/gtm-as-code@${pin} validate" \
+  'an empty version runs the CLI action.yml pins' \
+  validate '' '' false
+
 if [ "${failures}" -ne 0 ]; then
   echo "${failures} failing"
   exit 1

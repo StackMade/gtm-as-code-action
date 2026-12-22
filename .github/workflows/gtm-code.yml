@@ -1,0 +1,130 @@
+name: GTM as Code
+
+# The job-level form of this action, for callers who would rather write
+#
+#   jobs:
+#     plan:
+#       uses: StackMade/gtm-as-code-action/.github/workflows/gtm-code.yml@v0
+#
+# than assemble checkout, Google auth and the action themselves. It does those three steps and
+# exposes the action's outputs.
+
+on:
+  workflow_call:
+    inputs:
+      command:
+        description: 'Which gtm-code command to run: validate, plan, or apply.'
+        type: string
+        default: plan
+      version:
+        description: >-
+          Exact version of the @stackmade/gtm-as-code npm package to run. Empty runs the CLI that
+          the action at v0 pins.
+        type: string
+        default: ''
+      config:
+        description: 'Path to the config file, relative to working-directory. Empty lets the CLI find it.'
+        type: string
+        default: ''
+      environment:
+        description: "Which entry of the config's environments: block to run against, passed as --env."
+        type: string
+        default: ''
+      working-directory:
+        description: 'Directory to run in.'
+        type: string
+        default: '.'
+      node-version:
+        description: 'Node.js version to set up. The CLI needs 22 or newer.'
+        type: string
+        default: '22'
+      auto-approve:
+        description: "Skip apply's confirmation prompt. Ignored by validate and plan."
+        type: boolean
+        default: false
+      allow-destroy:
+        description: 'Authorize apply to carry out deletions. Ignored by validate and plan.'
+        type: boolean
+        default: false
+      workload-identity-provider:
+        description: 'Full resource name of the Workload Identity Provider, projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>.'
+        type: string
+        required: true
+      service-account:
+        description: 'Email of the service account to impersonate through Workload Identity Federation.'
+        type: string
+        required: true
+    # Deliberately no input or secret for a service-account key: Workload Identity Federation only.
+    # A reusable workflow does not inherit the caller's env, so the IDs a config usually reads
+    # through ${GTM_...} and ${GA4_...} come in as secrets and are set as env below.
+    secrets:
+      GTM_ACCOUNT_ID:
+        required: false
+      GTM_CONTAINER_ID:
+        required: false
+      GA4_PROPERTY_ID:
+        required: false
+    outputs:
+      has-changes:
+        description: "'true' if plan found anything to change. Set by plan only."
+        value: ${{ jobs.gtm-code.outputs.has-changes }}
+      create-count:
+        description: 'Resources plan would create. Set by plan only.'
+        value: ${{ jobs.gtm-code.outputs.create-count }}
+      update-count:
+        description: 'Resources plan would update. Set by plan only.'
+        value: ${{ jobs.gtm-code.outputs.update-count }}
+      delete-count:
+        description: 'Resources plan would delete. Set by plan only.'
+        value: ${{ jobs.gtm-code.outputs.delete-count }}
+      plan:
+        description: 'The plan as Markdown. Set by plan only.'
+        value: ${{ jobs.gtm-code.outputs.plan }}
+
+jobs:
+  gtm-code:
+    runs-on: ubuntu-latest
+    # The caller has to grant both; a reusable workflow cannot widen what its caller allows.
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      has-changes: ${{ steps.gtm.outputs.has-changes }}
+      create-count: ${{ steps.gtm.outputs.create-count }}
+      update-count: ${{ steps.gtm.outputs.update-count }}
+      delete-count: ${{ steps.gtm.outputs.delete-count }}
+      plan: ${{ steps.gtm.outputs.plan }}
+    steps:
+      # Checkout before auth: checkout cleans the workspace and would delete the credentials file
+      # that auth writes into it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ inputs.workload-identity-provider }}
+          service_account: ${{ inputs.service-account }}
+
+      # Which ref of the action this runs: @v0, the latest release, whatever ref the caller named
+      # for this workflow. `uses: ./` would resolve against the caller's checkout, not this
+      # repository, and `uses:` takes no expressions, so the workflow's own ref cannot be passed
+      # through. The CLI is the one v0 pins, unless the version input names another. The pin is
+      # not copied into this file on purpose: bump-cli.yml would then edit a workflow file, and
+      # GITHUB_TOKEN may not push changes to workflow files. Callers who need everything frozen
+      # should use the action directly at a full tag.
+      - id: gtm
+        uses: StackMade/gtm-as-code-action@v0
+        with:
+          command: ${{ inputs.command }}
+          version: ${{ inputs.version }}
+          config: ${{ inputs.config }}
+          environment: ${{ inputs.environment }}
+          working-directory: ${{ inputs.working-directory }}
+          node-version: ${{ inputs.node-version }}
+          auto-approve: ${{ inputs.auto-approve }}
+          allow-destroy: ${{ inputs.allow-destroy }}
+        env:
+          GTM_ACCOUNT_ID: ${{ secrets.GTM_ACCOUNT_ID }}
+          GTM_CONTAINER_ID: ${{ secrets.GTM_CONTAINER_ID }}
+          GA4_PROPERTY_ID: ${{ secrets.GA4_PROPERTY_ID }}
