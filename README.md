@@ -76,9 +76,51 @@ first skips the prompt, the second authorizes the kind of change; an `apply` who
 delete needs both. An apply step that assumed either unless told otherwise is a footgun in precisely
 the environment it runs in.
 
-There are no outputs yet. `has-changes`, the create/update/delete counts, and a rendered plan for
-posting as a PR comment all need the CLI's `--format json` and `--format markdown`, which have
-shipped; wiring them up here is this repository's remaining work.
+## Outputs
+
+Set by `command: plan` only. They are empty for `validate` and `apply`.
+
+| Output | Description |
+|---|---|
+| `has-changes` | `true` if the plan found anything to change, `false` if not. |
+| `create-count` | Resources the plan would create. |
+| `update-count` | Resources the plan would update. |
+| `delete-count` | Resources the plan would delete. |
+| `plan` | The plan as Markdown, ready to post as a pull request comment. |
+
+`has-changes` can be `true` while all three counts are `0`. Built-in variables to enable and GA4
+property settings to update are changes, but they are not resources, so the counts leave them out.
+The `plan` output lists them.
+
+A plan with pending changes does not fail the step. The CLI exits 2 in that case, and the action
+reports it through `has-changes` instead. Read `has-changes` if a job should stop on pending changes.
+A real error (exit 1) still fails the step and sets no outputs.
+
+The action runs `plan` once, with `--format json`, and renders the `plan` output from that JSON.
+A second run for `--format markdown` would double the calls against the GTM API's quota of 30
+queries per minute per user. The rendering copies the CLI's own Markdown, so the two read the same.
+
+Posting the plan on a pull request:
+
+```yaml
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    steps:
+      # checkout and google-github-actions/auth as in Usage above
+
+      - id: gtm
+        uses: StackMade/gtm-as-code-action@v0
+        with:
+          command: plan
+
+      - if: steps.gtm.outputs.has-changes == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN: ${{ steps.gtm.outputs.plan }}
+        run: gh pr comment "${{ github.event.pull_request.number }}" --body "$PLAN"
+```
 
 ## Why the version is pinned
 
@@ -100,8 +142,9 @@ repository has one tag namespace, and `npm version` in the CLI repo would write 
 
 The argument building lives in `run.sh` rather than inline in `action.yml` so it can be exercised
 directly. `./test.sh` runs it against a stub `npx` and asserts what would have been invoked,
-including that an unrecognised `command` is rejected instead of reaching a shell. CI runs the same
-script.
+including that an unrecognised `command` is rejected instead of reaching a shell. It also feeds
+`plan` JSON through `plan-outputs.mjs` and checks the outputs written to `$GITHUB_OUTPUT`. CI runs
+the same script.
 
 There is no end-to-end test yet. One is possible now that the CLI is on npm: a job that uses this
 action against a fixture config and asserts on `validate`. That is the obvious next addition.
