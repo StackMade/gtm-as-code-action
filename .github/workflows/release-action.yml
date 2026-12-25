@@ -19,14 +19,23 @@ on:
 permissions:
   contents: write
 
+# One release at a time, in order. All three release workflows share this group: they pick the next
+# tag and move the major tag. queue: max, because the default drops a waiting run when another comes.
+concurrency:
+  group: release
+  queue: max
+
 jobs:
   release:
     runs-on: ubuntu-latest
     # Releases are cut from main only, so a tag never points at an unmerged branch.
     if: github.ref == 'refs/heads/main'
     steps:
+      # The branch rather than the run's commit: a run that waited or was re-run must not release
+      # an old commit.
       - uses: actions/checkout@v7
         with:
+          ref: main
           fetch-depth: 0
 
       - name: Tag a release and move the major tag

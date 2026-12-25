@@ -75,11 +75,14 @@ The calling job must grant `id-token: write` and `contents: read`. A reusable wo
 more permissions than its caller gives it, and without `id-token: write` the Google auth step
 fails.
 
+It runs `validate` and `plan`, not `apply`. `apply` writes `.analytics/state.json`, which has to be
+committed, and a caller cannot add that step to this job. To apply, use the action in your own job
+and commit the file after it, also when the step fails: a partial apply records what it created.
+
 It takes the action's inputs (`command`, `version`, `config`, `environment`, `working-directory`,
-`node-version`, `auto-approve`, `allow-destroy`) plus `workload-identity-provider` and
-`service-account`. Pass those two as repository variables or literal values: the `secrets`
-context is not available in a caller's `with:`. There is no input for a service-account key. Read
-the outputs as
+`node-version`) plus `workload-identity-provider` and `service-account`. Pass those two as
+repository variables or literal values: the `secrets` context is not available in a caller's
+`with:`. There is no input for a service-account key. Read the outputs as
 `needs.<job>.outputs.has-changes` and so on.
 
 A reusable workflow does not see the caller's environment. Only `GTM_ACCOUNT_ID`,
@@ -143,6 +146,10 @@ The action runs `plan` once, with `--format json`, and renders the `plan` output
 A second run for `--format markdown` would double the calls against the GTM API's quota of 30
 queries per minute per user. The rendering copies the CLI's own Markdown, so the two read the same.
 
+The log also lists the changed fields of each update, before and after, when the CLI reports them
+(`fields` in its JSON; CLI 0.12.0 and older do not). They are not in the `plan` output, so they do
+not end up in a pull request comment.
+
 Posting the plan on a pull request:
 
 ```yaml
@@ -185,12 +192,12 @@ repository has one tag namespace, and `npm version` in the CLI repo would write 
 
 The action's tags are the action's own versions. They are not the CLI's version.
 
-Up to `v0.11.5` the two matched: each tag was named after the CLI it pinned. From `v0.12.0` on, the
+Up to `v0.12.0` the two matched: each tag was named after the CLI it pinned. From `v0.13.0` on, the
 action has its own semver line. A new CLI pin is a minor release of the action if the CLI's major
 or minor changed, and a patch release if only the CLI's patch did. A change to the action alone,
 such as a new input or output, is released the same way, with no change to the CLI.
 
-`v0` always points at the latest release. Pin a full tag such as `v0.12.0` if you want nothing to
+`v0` always points at the latest release. Pin a full tag such as `v0.13.0` if you want nothing to
 change under you.
 
 To find the CLI a release runs, read the `version` input's default in `action.yml` at that tag, or
@@ -198,7 +205,7 @@ the tag's message, which names it. In a clone of this repository:
 
 ```sh
 git fetch --tags
-git tag -n3 v0.12.0
+git tag -n3 v0.13.0
 ```
 
 ## Development
@@ -231,8 +238,12 @@ trigger it.
 
 Running either workflow again is safe. If the commit already carries a release tag, `release.sh`
 reuses it instead of tagging again. If the last release already pins the dispatched CLI version,
-nothing new is tagged. Either way `v0` is moved, so a re-run is how a `v0` that has drifted gets
-repaired. `./test.sh` checks this against a throwaway repository.
+nothing new is tagged. Either way `v0` is moved to the newest release, so a re-run is how a `v0` that
+has drifted gets repaired. The release workflows run one at a time, on the current `main`.
+`./test.sh` checks the scripts against a throwaway repository.
+
+A dispatch for a CLI older than the pinned one fails and changes nothing. To roll the CLI back,
+commit the older pin to `main` and run `release-action.yml`.
 
 ## About
 

@@ -16,6 +16,7 @@ const KIND_LABEL = {
   'gtm.variable': 'variable',
   'gtm.trigger': 'trigger',
   'gtm.tag': 'tag',
+  'gtm.template': 'template',
   'ga4.dimension': 'custom dimension',
   'ga4.metric': 'custom metric',
   'ga4.keyEvent': 'key event',
@@ -25,6 +26,8 @@ const KIND_LABEL = {
   'ga4.calculatedMetric': 'calculated metric',
   'ga4.channelGroup': 'channel group',
   'ga4.measurementProtocolSecret': 'measurement protocol secret',
+  'gtm.userPermission': 'user permission',
+  'ga4.accessBinding': 'access binding',
 };
 const SYMBOL = { create: '+', update: '~', delete: '-' };
 
@@ -65,6 +68,18 @@ function renderMarkdown(plan) {
   return lines.join('\n');
 }
 
+// Before and after of each updated field, for the log only: the values can be long, and the `plan`
+// output is made to be posted as a comment. JSON.stringify keeps every value on one line, so none can
+// start a line with a `::` workflow command. CLIs that do not report `fields` print nothing here.
+function fieldLines(changes) {
+  return changes
+    .filter((change) => change.fields?.length > 0)
+    .flatMap((change) => [
+      `~ ${KIND_LABEL[change.type] ?? change.type} ${change.id}`,
+      ...change.fields.map(({ field, before, after }) => `    ${field}: ${JSON.stringify(before)} → ${JSON.stringify(after)}`),
+    ]);
+}
+
 const input = readFileSync(0, 'utf8');
 let plan;
 try {
@@ -74,8 +89,13 @@ try {
   process.exit(1);
 }
 
+// CLIs before 0.10.0 leave built-ins and GA4 settings out of hasChanges, though they exit 2 for them.
+plan.hasChanges ||= plan.builtInVariablesToEnable?.length > 0 || plan.ga4Settings !== undefined;
+
 const markdown = renderMarkdown(plan);
 console.log(markdown);
+const fields = fieldLines(plan.changes);
+if (fields.length > 0) console.log(['', 'Changed fields:', '', ...fields].join('\n'));
 
 if (process.env.GITHUB_OUTPUT) {
   // A random delimiter, so no line of the plan can end the heredoc early.

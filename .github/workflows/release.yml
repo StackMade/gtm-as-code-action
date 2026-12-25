@@ -11,6 +11,12 @@ on:
 permissions:
   contents: write
 
+# One release at a time, in order. All three release workflows share this group: they pick the next
+# tag and move the major tag. queue: max, because the default drops a waiting run when another comes.
+concurrency:
+  group: release
+  queue: max
+
 jobs:
   move-major-tag:
     runs-on: ubuntu-latest
@@ -30,7 +36,9 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
 
-          git tag --force --annotate "$major" --message "Release $RELEASE_TAG" "$RELEASE_TAG"
+          # The newest release, not the pushed tag: re-running an old run must not move it back.
+          newest="$(git tag --list "${major}.[0-9]*.[0-9]*" --sort=-v:refname | head -n 1)"
+          git tag --force --annotate "$major" --message "Release $newest" "${newest}^{commit}"
           git push --force origin "refs/tags/${major}"
 
-          echo "Moved ${major} to ${RELEASE_TAG}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Moved ${major} to ${newest}" >> "$GITHUB_STEP_SUMMARY"

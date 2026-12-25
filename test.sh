@@ -205,6 +205,33 @@ Built-in variables to enable: Scroll Depth Threshold
 
 GA4 settings to update: googleSignals → GOOGLE_SIGNALS_ENABLED'
 
+# CLIs before 0.10.0 say hasChanges false here, and still exit 2.
+plan_outputs 'an old CLI that leaves built-ins out of hasChanges: has-changes true' 2 \
+  '{"hasChanges":false,"counts":{"create":0,"update":0,"delete":0},"changes":[],
+    "builtInVariablesToEnable":["Scroll Depth Threshold"]}' 0 \
+  'has-changes=true
+create-count=0
+update-count=0
+delete-count=0
+plan=**GTM as Code plan**
+
+Built-in variables to enable: Scroll Depth Threshold'
+
+# The changed fields go to the log, on one line each, and stay out of the plan output.
+fields_json='{"hasChanges":true,"counts":{"create":0,"update":1,"delete":0},"changes":[
+  {"operation":"update","type":"gtm.tag","id":"pixel","fields":[
+    {"field":"html","before":"a","after":"b\n::error::x"},{"field":"paused","after":true}]}]}'
+log="$(printf '%s' "${fields_json}" | GITHUB_OUTPUT="${stub_dir}/fields_output" node "${here}/plan-outputs.mjs")"
+expected='~ tag pixel
+    html: "a" → "b\n::error::x"
+    paused: undefined → true'
+if [ "$(tail -n 3 <<< "${log}")" = "${expected}" ] && ! grep -q 'paused' "${stub_dir}/fields_output"; then
+  echo 'ok   the log lists changed fields, the plan output does not'
+else
+  echo 'FAIL changed fields in the log:'; echo "${log}"
+  failures=$((failures + 1))
+fi
+
 plan_outputs 'CLI error: exit 1 fails the step and sets no outputs' 1 '' 1 '(no outputs)'
 
 plan_outputs 'output that is not JSON fails the step' 0 'npm warn something' 1 '(no outputs)'
@@ -250,34 +277,45 @@ git -C "${repo}" tag --annotate v0.11.5 --message 'Release v0.11.5'
 release v0.11.5 're-dispatch of the CLI the last release pins creates nothing, moves v0' cli
 
 commit_pin 0.11.6
-release v0.12.0 'first own release starts at v0.12.0, even for a CLI patch' cli
+release v0.13.0 'first own release starts at v0.13.0, even for a CLI patch' cli
 
-release v0.12.0 're-dispatch reuses the tag on HEAD' cli
+release v0.13.0 're-dispatch reuses the tag on HEAD' cli
 
 commit_pin 0.12.0
-release v0.13.0 'a CLI minor bump is an action minor release' cli
+release v0.14.0 'a CLI minor bump is an action minor release' cli
 
 commit_pin 0.12.1
-release v0.13.1 'a CLI patch bump is an action patch release' cli
+release v0.14.1 'a CLI patch bump is an action patch release' cli
 
 git -C "${repo}" commit --quiet --allow-empty -m 'action-only change'
-release v0.13.2 'an action-only patch release' patch
-release v0.13.2 'running it again tags nothing new' patch
+release v0.14.2 'an action-only patch release' patch
+release v0.14.2 'running it again tags nothing new' patch
 
 # An action-only commit after the last release does not make a re-dispatch tag it as a CLI release.
 git -C "${repo}" commit --quiet --allow-empty -m 'another action-only change'
-release v0.13.2 'a CLI re-dispatch does not release action-only commits' cli
+release v0.14.2 'a CLI re-dispatch does not release action-only commits' cli
 
-release v0.14.0 'an action-only minor release' minor
+release v0.15.0 'an action-only minor release' minor
 
-if [ "$(tags)" = 'v0.11.5 v0.12.0 v0.13.0 v0.13.1 v0.13.2 v0.14.0 ' ]; then
+# A re-run of an old release run is on an old commit. It reuses that tag and leaves v0 on the newest.
+git -C "${repo}" checkout --quiet v0.14.1
+stale="$(cd "${repo}" && bash "${here}/.github/release.sh" patch)"
+if [ "${stale}" = v0.14.1 ] && [ "$(git -C "${repo}" rev-parse 'v0^{commit}')" = "$(git -C "${repo}" rev-parse 'v0.15.0^{commit}')" ]; then
+  echo 'ok   a run on an old release leaves v0 on the newest'
+else
+  echo "FAIL a run on an old release printed ${stale} and moved v0"
+  failures=$((failures + 1))
+fi
+git -C "${repo}" checkout --quiet -
+
+if [ "$(tags)" = 'v0.11.5 v0.13.0 v0.14.0 v0.14.1 v0.14.2 v0.15.0 ' ]; then
   echo 'ok   no tag was created twice or skipped'
 else
   echo "FAIL tags: $(tags)"
   failures=$((failures + 1))
 fi
 
-if git -C "${repo}" tag --list v0.13.1 --format='%(contents)' | grep -q 'gtm-as-code 0.12.1'; then
+if git -C "${repo}" tag --list v0.14.1 --format='%(contents)' | grep -q 'gtm-as-code 0.12.1'; then
   echo 'ok   the release tag names the pinned CLI'
 else
   echo 'FAIL the release tag does not name the pinned CLI'
@@ -290,6 +328,27 @@ if (cd "${repo}" && bash "${here}/.github/release.sh" major > /dev/null 2>&1); t
 else
   echo 'ok   an unknown bump is rejected'
 fi
+
+# --- bump-pin.sh ------------------------------------------------------------------------------
+
+# bump_pin <expected exit> <expected pin afterwards> <name> <version>, starting from a pin of 0.11.10.
+bump_pin() {
+  local status=0 actual
+  printf "    default: '0.11.10'\n    default: '22'\n" > "${repo}/action.yml"
+  (cd "${repo}" && bash "${here}/.github/bump-pin.sh" "$4" > /dev/null) || status=$?
+  actual="$(cat "${repo}/action.yml")"
+  if [ "${status}" = "$1" ] && [ "${actual}" = "$(printf "    default: '%s'\n    default: '22'" "$2")" ]; then
+    echo "ok   $3"
+  else
+    echo "FAIL $3: exit ${status}, action.yml:"; echo "${actual}"
+    failures=$((failures + 1))
+  fi
+}
+
+bump_pin 0 0.12.0 'a newer CLI is pinned' 0.12.0
+bump_pin 0 0.11.10 'the same CLI changes nothing' 0.11.10
+bump_pin 1 0.11.10 'an older CLI is refused, compared as a version and not as text' 0.11.9
+bump_pin 1 0.11.10 'a dispatch without an exact version is refused' latest
 
 # The reusable workflow passes an empty version and relies on run.sh reading action.yml's pin.
 pin="$(grep -oE "default: '[0-9]+\.[0-9]+\.[0-9]+'" "${here}/action.yml" | cut -d"'" -f2)"

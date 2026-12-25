@@ -13,7 +13,7 @@ on:
   workflow_call:
     inputs:
       command:
-        description: 'Which gtm-code command to run: validate, plan, or apply.'
+        description: 'Which gtm-code command to run: validate or plan. Not apply, see the first step.'
         type: string
         default: plan
       version:
@@ -38,14 +38,6 @@ on:
         description: 'Node.js version to set up. The CLI needs 22 or newer.'
         type: string
         default: '22'
-      auto-approve:
-        description: "Skip apply's confirmation prompt. Ignored by validate and plan."
-        type: boolean
-        default: false
-      allow-destroy:
-        description: 'Authorize apply to carry out deletions. Ignored by validate and plan.'
-        type: boolean
-        default: false
       workload-identity-provider:
         description: 'Full resource name of the Workload Identity Provider, projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>.'
         type: string
@@ -95,6 +87,13 @@ jobs:
       delete-count: ${{ steps.gtm.outputs.delete-count }}
       plan: ${{ steps.gtm.outputs.plan }}
     steps:
+      # apply records what it owns in .analytics/state.json, which has to be committed. This job
+      # throws its checkout away and callers cannot add a step to it, so that record would be lost.
+      - if: inputs.command == 'apply'
+        run: |
+          echo "::error::This workflow does not run apply: it cannot keep .analytics/state.json. Use the action in your own job and commit that file afterwards."
+          exit 1
+
       # Checkout before auth: checkout cleans the workspace and would delete the credentials file
       # that auth writes into it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -122,8 +121,6 @@ jobs:
           environment: ${{ inputs.environment }}
           working-directory: ${{ inputs.working-directory }}
           node-version: ${{ inputs.node-version }}
-          auto-approve: ${{ inputs.auto-approve }}
-          allow-destroy: ${{ inputs.allow-destroy }}
         env:
           GTM_ACCOUNT_ID: ${{ secrets.GTM_ACCOUNT_ID }}
           GTM_CONTAINER_ID: ${{ secrets.GTM_CONTAINER_ID }}

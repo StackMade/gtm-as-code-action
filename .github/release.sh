@@ -12,16 +12,16 @@
 #   patch  an action-only change, released by hand through release-action.yml.
 #   minor  the same, for a change callers should notice.
 #
-# The action's tags are its own versions, not the CLI's. Up to v0.11.5 they mirrored the CLI
-# version; the action's own line starts at v0.12.0 so that it never reuses or undercuts those.
+# The action's tags are its own versions, not the CLI's. Up to v0.12.0 they mirrored the CLI
+# version; the action's own line starts at v0.13.0 so that it never reuses or undercuts those.
 #
-# Safe to run twice: if HEAD already carries a release tag, that tag is reused, and the major tag
-# is moved onto it either way. That is how a re-dispatch repairs a major tag a failed run left
-# behind.
+# Safe to run twice: if HEAD already carries a release tag, that tag is reused. The major tag is moved
+# onto the newest release either way. That is how a re-dispatch repairs a major tag a failed run left
+# behind, and why a run on an old commit cannot move it back.
 
 set -euo pipefail
 
-FIRST_OWN_VERSION='0.12.0'
+FIRST_OWN_VERSION='0.13.0'
 
 mode="${1:-}"
 case "${mode}" in
@@ -71,6 +71,7 @@ fi
 
 # Point the major tag at the commit, not at the release tag object, so it is never a nested tag.
 major_tag="${tag%%.*}"
-git tag --force --annotate "${major_tag}" --message "Release ${tag}" "${tag}^{commit}" > /dev/null
+newest="$(git tag --list "${major_tag}.[0-9]*.[0-9]*" --sort=-v:refname | head -n 1)"
+git tag --force --annotate "${major_tag}" --message "Release ${newest}" "${newest}^{commit}" > /dev/null
 
 echo "${tag}"
