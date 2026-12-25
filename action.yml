@@ -55,6 +55,26 @@ inputs:
     required: false
     default: 'false'
 
+outputs:
+  has-changes:
+    description: >-
+      'true' if plan found anything to change, 'false' if not. Can be 'true' while all three counts
+      are 0, when the only changes are built-in variables to enable or GA4 settings. Set by plan
+      only; empty for validate and apply.
+    value: ${{ steps.run.outputs.has-changes }}
+  create-count:
+    description: 'Number of resources plan would create. Set by plan only.'
+    value: ${{ steps.run.outputs.create-count }}
+  update-count:
+    description: 'Number of resources plan would update. Set by plan only.'
+    value: ${{ steps.run.outputs.update-count }}
+  delete-count:
+    description: 'Number of resources plan would delete. Set by plan only.'
+    value: ${{ steps.run.outputs.delete-count }}
+  plan:
+    description: 'The plan as Markdown, ready to post as a pull request comment. Set by plan only.'
+    value: ${{ steps.run.outputs.plan }}
+
 runs:
   using: composite
   steps:
@@ -65,6 +85,7 @@ runs:
         node-version: ${{ inputs.node-version }}
 
     - name: Run gtm-code
+      id: run
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:

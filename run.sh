@@ -16,6 +16,12 @@ case "${INPUT_COMMAND}" in
     ;;
 esac
 
+# Empty means the version action.yml pins. Only the reusable workflow passes it empty: it cannot
+# reach the action's default otherwise, and it must not carry a copy of the pin (see gtm-code.yml).
+if [ -z "${INPUT_VERSION}" ]; then
+  INPUT_VERSION="$(sed -nE "s/^ *default: '([0-9]+\.[0-9]+\.[0-9]+[^']*)'$/\1/p" "$(dirname "${BASH_SOURCE[0]}")/action.yml")"
+fi
+
 # An exact version is the whole point of the pin: a range or a dist-tag would make this action's
 # own tag guarantee nothing about which CLI actually runs.
 if ! [[ "${INPUT_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
@@ -48,4 +54,20 @@ if [ "${INPUT_COMMAND}" = "apply" ] && [ "${INPUT_ALLOW_DESTROY}" = "true" ]; th
   args+=(--allow-destroy)
 fi
 
-exec npx --yes "@stackmade/gtm-as-code@${INPUT_VERSION}" "${args[@]}"
+package="@stackmade/gtm-as-code@${INPUT_VERSION}"
+
+if [ "${INPUT_COMMAND}" != "plan" ]; then
+  exec npx --yes "${package}" "${args[@]}"
+fi
+
+# plan runs once, in JSON, and plan-outputs.mjs renders the markdown from that same JSON. A second
+# run for --format markdown would double the GTM API calls against a 30 queries/min/user quota.
+# Exit 2 means changes are pending, which is a result, not a failure: has-changes reports it.
+status=0
+json="$(npx --yes "${package}" "${args[@]}" --format json)" || status=$?
+if [ "${status}" -ne 0 ] && [ "${status}" -ne 2 ]; then
+  printf '%s\n' "${json}"
+  exit "${status}"
+fi
+
+printf '%s' "${json}" | node "$(dirname "${BASH_SOURCE[0]}")/plan-outputs.mjs"

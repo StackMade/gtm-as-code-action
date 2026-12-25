@@ -6,7 +6,8 @@ workflow.
 
 ## Status
 
-Usable, and as young as the CLI it runs. This action pins `@stackmade/gtm-as-code` at `0.9.0`. The
+Usable, and as young as the CLI it runs. Each release of this action pins one version of
+`@stackmade/gtm-as-code`; see [Versions](#versions) for how to find it. The
 major tag is `v0` on purpose: the CLI is pre-1.0, so its output and flags may still change, and the
 action's version line should say so rather than imply a stability the tool underneath has not
 earned.
@@ -47,6 +48,51 @@ Applying on merge is the same step with `command: apply` and `auto-approve: true
 `allow-destroy: true` if the plan may contain deletions, and `environment: production` if the config
 declares an `environments:` block.
 
+## Reusable workflow
+
+For a whole job instead of a step, call `.github/workflows/gtm-code.yml`. It checks out the
+repository, authenticates to Google through Workload Identity Federation, runs the action, and
+exposes the same outputs.
+
+```yaml
+jobs:
+  plan:
+    permissions:
+      contents: read
+      id-token: write
+    uses: StackMade/gtm-as-code-action/.github/workflows/gtm-code.yml@v0
+    with:
+      command: plan
+      workload-identity-provider: ${{ vars.WIF_PROVIDER }}
+      service-account: ${{ vars.WIF_SERVICE_ACCOUNT }}
+    secrets:
+      GTM_ACCOUNT_ID: ${{ secrets.GTM_ACCOUNT_ID }}
+      GTM_CONTAINER_ID: ${{ secrets.GTM_CONTAINER_ID }}
+      GA4_PROPERTY_ID: ${{ secrets.GA4_PROPERTY_ID }}
+```
+
+The calling job must grant `id-token: write` and `contents: read`. A reusable workflow cannot get
+more permissions than its caller gives it, and without `id-token: write` the Google auth step
+fails.
+
+It runs `validate` and `plan`, not `apply`. `apply` writes `.analytics/state.json`, which has to be
+committed, and a caller cannot add that step to this job. To apply, use the action in your own job
+and commit the file after it, also when the step fails: a partial apply records what it created.
+
+It takes the action's inputs (`command`, `version`, `config`, `environment`, `working-directory`,
+`node-version`) plus `workload-identity-provider` and `service-account`. Pass those two as
+repository variables or literal values: the `secrets` context is not available in a caller's
+`with:`. There is no input for a service-account key. Read the outputs as
+`needs.<job>.outputs.has-changes` and so on.
+
+A reusable workflow does not see the caller's environment. Only `GTM_ACCOUNT_ID`,
+`GTM_CONTAINER_ID` and `GA4_PROPERTY_ID` are passed through, as secrets. If your config reads other
+variables, use the action in your own job instead.
+
+The workflow runs the action at `v0` whatever ref you call it at, because `uses:` cannot take the
+workflow's own ref. With `version` left empty it runs the CLI that `v0` pins. Pass `version` to fix
+the CLI, or use the action directly at a full tag to freeze everything.
+
 ## Authentication is the caller's job
 
 This action does not authenticate. It reads Google credentials from the environment, exactly as the
@@ -63,7 +109,7 @@ Identity Federation, or a secret consumed by an auth action that knows how to ma
 | Input | Default | Description |
 |---|---|---|
 | `command` | `plan` | `validate`, `plan`, or `apply`. Anything else fails the step. |
-| `version` | `0.9.0` | Exact version of the `@stackmade/gtm-as-code` npm package to run. A range or a dist-tag such as `latest` is rejected. See below. |
+| `version` | the pinned CLI | Exact version of the `@stackmade/gtm-as-code` npm package to run. A range or a dist-tag such as `latest` is rejected. See below. |
 | `config` | *(empty)* | Path to the config file, relative to `working-directory`. Empty lets the CLI discover `analytics.yaml` or `analytics/analytics.yaml`. |
 | `environment` | *(empty)* | Passed as `--env`. Required by the CLI from 0.9.0 whenever the config declares an `environments:` block, and rejected when it does not. |
 | `working-directory` | `.` | Directory to run in. For monorepos. |
@@ -76,9 +122,55 @@ first skips the prompt, the second authorizes the kind of change; an `apply` who
 delete needs both. An apply step that assumed either unless told otherwise is a footgun in precisely
 the environment it runs in.
 
-There are no outputs yet. `has-changes`, the create/update/delete counts, and a rendered plan for
-posting as a PR comment all need the CLI's `--format json` and `--format markdown`, which have
-shipped; wiring them up here is this repository's remaining work.
+## Outputs
+
+Set by `command: plan` only. They are empty for `validate` and `apply`.
+
+| Output | Description |
+|---|---|
+| `has-changes` | `true` if the plan found anything to change, `false` if not. |
+| `create-count` | Resources the plan would create. |
+| `update-count` | Resources the plan would update. |
+| `delete-count` | Resources the plan would delete. |
+| `plan` | The plan as Markdown, ready to post as a pull request comment. |
+
+`has-changes` can be `true` while all three counts are `0`. Built-in variables to enable and GA4
+property settings to update are changes, but they are not resources, so the counts leave them out.
+The `plan` output lists them.
+
+A plan with pending changes does not fail the step. The CLI exits 2 in that case, and the action
+reports it through `has-changes` instead. Read `has-changes` if a job should stop on pending changes.
+A real error (exit 1) still fails the step and sets no outputs.
+
+The action runs `plan` once, with `--format json`, and renders the `plan` output from that JSON.
+A second run for `--format markdown` would double the calls against the GTM API's quota of 30
+queries per minute per user. The rendering copies the CLI's own Markdown, so the two read the same.
+
+The log also lists the changed fields of each update, before and after, when the CLI reports them
+(`fields` in its JSON; CLI 0.12.0 and older do not). They are not in the `plan` output, so they do
+not end up in a pull request comment.
+
+Posting the plan on a pull request:
+
+```yaml
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    steps:
+      # checkout and google-github-actions/auth as in Usage above
+
+      - id: gtm
+        uses: StackMade/gtm-as-code-action@v0
+        with:
+          command: plan
+
+      - if: steps.gtm.outputs.has-changes == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN: ${{ steps.gtm.outputs.plan }}
+        run: gh pr comment "${{ github.event.pull_request.number }}" --body "$PLAN"
+```
 
 ## Why the version is pinned
 
@@ -96,30 +188,62 @@ a different exact version is supported and occasionally useful.
 This is also why the action lives in its own repository instead of alongside the CLI. One git
 repository has one tag namespace, and `npm version` in the CLI repo would write into it.
 
+## Versions
+
+The action's tags are the action's own versions. They are not the CLI's version.
+
+Up to `v0.12.0` the two matched: each tag was named after the CLI it pinned. From `v0.13.0` on, the
+action has its own semver line. A new CLI pin is a minor release of the action if the CLI's major
+or minor changed, and a patch release if only the CLI's patch did. A change to the action alone,
+such as a new input or output, is released the same way, with no change to the CLI.
+
+`v0` always points at the latest release. Pin a full tag such as `v0.13.0` if you want nothing to
+change under you.
+
+To find the CLI a release runs, read the `version` input's default in `action.yml` at that tag, or
+the tag's message, which names it. In a clone of this repository:
+
+```sh
+git fetch --tags
+git tag -n3 v0.13.0
+```
+
 ## Development
 
 The argument building lives in `run.sh` rather than inline in `action.yml` so it can be exercised
 directly. `./test.sh` runs it against a stub `npx` and asserts what would have been invoked,
-including that an unrecognised `command` is rejected instead of reaching a shell. CI runs the same
-script.
+including that an unrecognised `command` is rejected instead of reaching a shell. It also feeds
+`plan` JSON through `plan-outputs.mjs` and checks the outputs written to `$GITHUB_OUTPUT`. CI runs
+the same script.
 
 There is no end-to-end test yet. One is possible now that the CLI is on npm: a job that uses this
 action against a fixture config and asserts on `validate`. That is the obvious next addition.
 
 ## Releasing
 
-Releases happen on their own. Publishing the CLI to npm fires a `repository_dispatch` at this
-repository, and `.github/workflows/bump-cli.yml` rewrites the pinned `version` default in
-`action.yml`, commits it, tags `vX.Y.Z`, and force-moves the `vX` tag onto that tag.
+Releases happen in two ways, and both end in `.github/release.sh`. It picks the next version,
+tags it with a message that names the pinned CLI, and moves `v0` onto it.
 
-The major tag is moved by that same workflow rather than by `.github/workflows/release.yml`, which
-also knows how, because GitHub does not run workflows for events created with the default
-`GITHUB_TOKEN`. A tag pushed by the bump workflow therefore never triggered `release.yml`, and `v0`
-stayed on `v0.1.1` through eight releases before anyone checked. `release.yml` is kept for a tag
-pushed by a human, which does trigger it.
+- **A new CLI.** Publishing the CLI to npm fires a `repository_dispatch` at this repository.
+  `.github/workflows/bump-cli.yml` rewrites the pinned `version` default in `action.yml`, commits
+  it, and releases it as a minor or patch release, as described under [Versions](#versions).
+- **A change to the action only.** Run `.github/workflows/release-action.yml` by hand from the
+  Actions tab, on `main`, with `bump` set to `patch` or `minor`.
 
-Re-dispatching a version that is already pinned commits nothing but still re-checks the major tag,
-so that is how a `vX` tag that has drifted gets repaired.
+Both workflows move `v0` themselves rather than leaving it to `.github/workflows/release.yml`, which
+also knows how. GitHub does not run workflows for events created with the default `GITHUB_TOKEN`,
+so a tag pushed by a workflow never triggered `release.yml`, and `v0` stayed on `v0.1.1` through
+eight releases before anyone checked. `release.yml` is kept for a tag pushed by a human, which does
+trigger it.
+
+Running either workflow again is safe. If the commit already carries a release tag, `release.sh`
+reuses it instead of tagging again. If the last release already pins the dispatched CLI version,
+nothing new is tagged. Either way `v0` is moved to the newest release, so a re-run is how a `v0` that
+has drifted gets repaired. The release workflows run one at a time, on the current `main`.
+`./test.sh` checks the scripts against a throwaway repository.
+
+A dispatch for a CLI older than the pinned one fails and changes nothing. To roll the CLI back,
+commit the older pin to `main` and run `release-action.yml`.
 
 ## About
 
